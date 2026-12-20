@@ -23,7 +23,6 @@ const contentSecurityPolicy = [
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",
-  "upgrade-insecure-requests",
 ].join("; ");
 
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
