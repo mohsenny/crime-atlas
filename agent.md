@@ -41,7 +41,7 @@ If source data changes, regenerate and reseed with:
 npm run data:prepare
 ```
 
-Production builds intentionally use the committed database. Do not make Railway or production builds depend on live remote fetching unless there is a very good reason.
+Production builds intentionally use the committed database. The site is a static export on GitHub Pages: `scripts/export-static-data.ts` turns the database into JSON under `public/data/` at build time. Do not make production builds depend on live remote fetching unless there is a very good reason.
 
 ## Validation commands
 
@@ -410,7 +410,7 @@ That means:
 
 - source fetch/parsing belongs in `scripts/prepare-data.ts`
 - database reset/schema bootstrap belongs in `scripts/reset-database.ts`
-- runtime reads should come from Prisma queries in `src/lib/dashboard-data.ts`
+- build-time reads come from Prisma queries in `scripts/export-static-data.ts`; the chart and comparison logic the browser runs lives in `src/lib/dashboard-data.ts`
 - if a source path emits duplicate or invalid numeric rows, fix that during ingestion rather than compensating in the UI
 
 The current normalized tables are designed to scale:
