@@ -1,44 +1,37 @@
 import { ImageResponse } from "next/og";
-import { NextRequest } from "next/server";
 
-import { buildSeriesKey, getChartData, getFilterMetadata } from "@/lib/dashboard-data";
+import { buildChartData, buildSeriesKey } from "@/lib/dashboard-data";
+import { getChartSource, getFilterMetadata, getLocationSummaries } from "@/lib/static-data";
 import { formatAreaCount, formatCrimeSelection, resolveLocationViewState } from "@/lib/view-state";
 
-export const runtime = "nodejs";
+export const dynamic = "force-static";
+export const dynamicParams = false;
 
 const IMAGE_WIDTH = 1200;
 const IMAGE_HEIGHT = 630;
 const CHART_HEIGHT = 250;
 const CHART_WIDTH = 980;
 
-export async function GET(request: NextRequest) {
-  const url = new URL(request.url);
-  const locationSlug = url.searchParams.get("location") ?? undefined;
+export function generateStaticParams() {
+  return getLocationSummaries().map((location) => ({ image: `${location.slug}.png` }));
+}
 
-  if (!locationSlug) {
-    return new Response("Missing location", { status: 400 });
-  }
+export async function GET(_request: Request, { params }: { params: Promise<{ image: string }> }) {
+  const { image } = await params;
+  const locationSlug = image.replace(/\.png$/, "");
+  const meta = getFilterMetadata(locationSlug);
+  const source = getChartSource(locationSlug);
 
-  const meta = await getFilterMetadata(locationSlug);
-  if (!meta) {
+  if (!meta || !source) {
     return new Response("Not found", { status: 404 });
   }
 
-  const viewState = resolveLocationViewState(meta, {
-    districts: url.searchParams.get("districts") ?? undefined,
-    categories: url.searchParams.get("categories") ?? undefined,
-    metric: url.searchParams.get("metric") ?? undefined,
-  });
-  const chartData = await getChartData({
-    locationSlug,
+  const viewState = resolveLocationViewState(meta, {});
+  const chartData = buildChartData(meta, source, {
     districtSlugs: viewState.districtSlugs,
     categorySlugs: viewState.categorySlugs,
     metric: viewState.metric,
   });
-
-  if (!chartData) {
-    return new Response("Not found", { status: 404 });
-  }
 
   const selectedCategories = meta.categories.filter((category) => viewState.categorySlugs.includes(category.value));
   const visibleCrimeLabels = selectedCategories.map((category) => category.shortLabel ?? category.label);
@@ -102,7 +95,7 @@ export async function GET(request: NextRequest) {
             <div style={{ fontSize: 54, fontWeight: 700, lineHeight: 1.05 }}>{meta.label}</div>
             <div style={{ fontSize: 26, color: "#cbd5e1" }}>{crimeSummary}</div>
             <div style={{ fontSize: 22, color: "#94a3b8" }}>
-              {areaSummary} • {viewState.metric === "rate" ? "Rate per 100k" : "Case counts"}
+              {`${areaSummary} • ${viewState.metric === "rate" ? "Rate per 100k" : "Case counts"}`}
             </div>
           </div>
           <div

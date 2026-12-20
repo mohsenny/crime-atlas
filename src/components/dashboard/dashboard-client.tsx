@@ -3,7 +3,6 @@
 import { startTransition, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { LoaderCircle, RefreshCw } from "lucide-react";
 import type { Route } from "next";
-import { usePathname } from "next/navigation";
 
 import { CompareCityPicker } from "@/components/comparison/compare-city-picker";
 import { CrimeChart } from "@/components/dashboard/crime-chart";
@@ -12,7 +11,8 @@ import { DashboardSources } from "@/components/dashboard/dashboard-sources";
 import { ExpandableDropdown } from "@/components/dashboard/expandable-dropdown";
 import { MetricToggle } from "@/components/dashboard/metric-toggle";
 import { BackLink } from "@/components/navigation/back-link";
-import type { ChartResponse, FilterMetadata, LocationOverview } from "@/lib/dashboard-data";
+import { loadChartSource } from "@/lib/client-data";
+import { buildChartData, type ChartResponse, type FilterMetadata, type LocationOverview } from "@/lib/dashboard-data";
 import {
   findAllOffensesCategorySlug,
   normalizeLocationCategorySlugs,
@@ -39,7 +39,6 @@ export function DashboardClient({
   initialCategorySlugs,
   initialMetric,
 }: DashboardClientProps) {
-  const pathname = usePathname();
   const [isMobileViewport, setIsMobileViewport] = useState(false);
   const categoryValues = useMemo(() => meta.categories.map((category) => category.value), [meta.categories]);
   const allOffensesCategorySlug = useMemo(() => findAllOffensesCategorySlug(meta.categories), [meta.categories]);
@@ -85,32 +84,24 @@ export function DashboardClient({
       categorySlugs: visibleCategorySlugs,
       metric,
     });
-    const nextUrl = `${pathname}?${nextParams.toString()}`;
+    const nextUrl = `${window.location.pathname}?${nextParams.toString()}`;
 
     if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
       window.history.replaceState(null, "", nextUrl);
     }
-  }, [meta, metric, pathname, selectedDistricts, visibleCategorySlugs]);
+  }, [meta, metric, selectedDistricts, visibleCategorySlugs]);
 
   useEffect(() => {
-    const controller = new AbortController();
-    const params = new URLSearchParams({
-      location: meta.slug,
-      districts: deferredDistricts,
-      metric: deferredMetric,
-    });
+    let cancelled = false;
+    const districtSlugs = deferredDistricts.split(",").filter(Boolean);
 
-    fetch(`/api/chart?${params.toString()}`, {
-      signal: controller.signal,
-    })
-      .then(async (response) => {
-        if (!response.ok) {
-          throw new Error("Chart data request failed.");
+    loadChartSource(meta.slug)
+      .then((source) => buildChartData(meta, source, { districtSlugs, metric: deferredMetric }))
+      .then((payload) => {
+        if (cancelled) {
+          return;
         }
 
-        return (await response.json()) as ChartResponse;
-      })
-      .then((payload) => {
         startTransition(() => {
           setData(payload);
           setError(null);
@@ -118,13 +109,15 @@ export function DashboardClient({
         });
       })
       .catch((fetchError: Error) => {
-        if (fetchError.name !== "AbortError") {
+        if (!cancelled) {
           setError(fetchError.message);
         }
       });
 
-    return () => controller.abort();
-  }, [deferredDistricts, deferredMetric, meta.slug]);
+    return () => {
+      cancelled = true;
+    };
+  }, [deferredDistricts, deferredMetric, meta]);
 
   function toggleHiddenCategory(categorySlug: string) {
     setHiddenCategorySlugs((current) => {

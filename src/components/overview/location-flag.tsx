@@ -1,5 +1,6 @@
 import Image from "next/image";
 
+import { withBasePath } from "@/lib/base-path";
 import { cn } from "@/lib/utils";
 
 const flagByLocationSlug: Record<string, { src: string; alt: string }> = {
@@ -234,7 +235,7 @@ export function LocationFlag({ slug, country, variant, selected = false }: Locat
           selected ? "border-slate-300/70 bg-white/85" : "border-white/10 bg-white/[0.04]",
         )}
       >
-        <Image alt={flag.alt} className="object-cover object-center" fill sizes="44px" src={flag.src} />
+        <Image alt={flag.alt} className="object-cover object-center" fill sizes="44px" src={withBasePath(flag.src)} />
       </div>
     );
   }
@@ -262,7 +263,7 @@ export function LocationFlag({ slug, country, variant, selected = false }: Locat
           )}
           fill
           sizes="(min-width: 768px) 9rem, 7rem"
-          src={flag.src}
+          src={withBasePath(flag.src)}
         />
       </div>
     </div>

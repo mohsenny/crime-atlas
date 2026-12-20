@@ -28,3 +28,7 @@ final/
 # Editor and OS noise
 .idea/
 .vscode/
+
+# Generated at build time from prisma/crime-atlas.db
+/public/data/
+out/

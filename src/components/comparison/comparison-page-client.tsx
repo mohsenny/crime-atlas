@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { ArrowRightLeft } from "lucide-react";
-import { usePathname } from "next/navigation";
 
 import type { ComparisonData, LocationOverview } from "@/lib/dashboard-data";
 
@@ -22,7 +21,6 @@ type ComparisonPageClientProps = {
 };
 
 export function ComparisonPageClient({ data, initialCategorySlug, initialMetric, locations }: ComparisonPageClientProps) {
-  const pathname = usePathname();
   const resolvedInitialCategorySlug =
     data.categories.find((category) => category.value === initialCategorySlug)?.value ??
     data.defaultCategorySlug ??
@@ -51,12 +49,12 @@ export function ComparisonPageClient({ data, initialCategorySlug, initialMetric,
       metric,
       scope: data.scope,
     });
-    const nextUrl = `${pathname}?${nextParams.toString()}`;
+    const nextUrl = `${window.location.pathname}?${nextParams.toString()}`;
 
     if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
       window.history.replaceState(null, "", nextUrl);
     }
-  }, [data.locations, data.scope, metric, pathname, selectedCategorySlug]);
+  }, [data.locations, data.scope, metric, selectedCategorySlug]);
 
   const selectedCategory = data.categories.find((category) => category.value === selectedCategorySlug) ?? data.categories[0] ?? null;
 

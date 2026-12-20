@@ -7,12 +7,14 @@
     "node": "20.x"
   },
   "scripts": {
+    "predev": "npm run data:export",
     "dev": "next dev",
-    "build": "npx prisma generate && next build",
-    "start": "next start -H 0.0.0.0 -p ${PORT:-3000}",
+    "prebuild": "npm run data:export",
+    "build": "next build",
     "lint": "eslint .",
     "db:reset": "npx prisma generate && tsx scripts/reset-database.ts",
-    "data:prepare": "tsx scripts/data-prepare.ts"
+    "data:prepare": "tsx scripts/data-prepare.ts",
+    "data:export": "prisma generate && tsx scripts/export-static-data.ts"
   },
   "dependencies": {
     "@fontsource/manufacturing-consent": "^5.2.2",

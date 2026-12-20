@@ -1,14 +1,9 @@
-import { cache } from "react";
-import type { Prisma } from "@prisma/client";
 import {
   CANONICAL_COMPARISON_CATEGORIES,
   isComparableMappingConfidence,
   type ComparisonMappingConfidence,
 } from "@/lib/comparison-taxonomy";
-import { getLocationScope } from "@/lib/location-config";
-import { getDefaultLocationCategorySlugs } from "@/lib/location-category-selection";
 import { getScopeLabel, type LocationScope } from "@/lib/location-scope";
-import { prisma } from "@/lib/prisma";
 
 export type Metric = "count" | "rate";
 
@@ -122,317 +117,101 @@ export type FilterMetadata = LocationOverview & {
   defaultCategorySlugs: string[];
   latestYear: number | null;
 };
-
-type LocationRecord = {
-  year: number;
-  districtLabel: string;
-  districtSlug: string;
-  categoryLabel: string;
-  categorySlug: string;
-  count: number;
-  ratePer100k: number | null;
-};
-
-type LocationDataset = {
-  slug: string;
-  label: string;
-  scope: LocationScope;
-  country: string;
-  areaLabelSingular: string;
-  areaLabelPlural: string;
-  chartTitle: string;
-  note: string;
-  sources: SourceItem[];
-  years: number[];
-  districts: FilterOption[];
-  categories: FilterOption[];
-  defaultCategorySlugs: string[];
-  cityPopulationByYear: Record<string, number>;
-  records: LocationRecord[];
-  comparisonMappings: ResolvedComparisonMapping[];
-};
-
-type ResolvedComparisonMapping = {
+export type ResolvedComparisonMapping = {
   canonicalKey: string;
   sourceCategoryValues: string[];
   confidence: ComparisonMappingConfidence;
 };
 
-function toComparisonConfidence(value: string): ComparisonMappingConfidence {
-  return value === "high" || value === "medium" || value === "partial" ? value : "partial";
-}
+// Per-location chart values, generated at build time from the SQLite database.
+// counts[d][c * years.length + y] is the record value for district d, category c, year y,
+// or null when the source has no record. rates holds ratePer100k (0 when the record has no rate),
+// and is null for locations without any rate data.
+export type LocationChartSource = {
+  years: number[];
+  districts: string[];
+  categories: string[];
+  counts: Array<Array<number | null>>;
+  rates: Array<Array<number | null>> | null;
+};
 
-function buildSimpleChartTitle(label: string) {
-  return `${label} Crime`;
-}
-
-type DbLocationPayload = Prisma.LocationGetPayload<{
-  include: {
-    sources: { orderBy: { sortOrder: "asc" } };
-    districts: { orderBy: { sortOrder: "asc" } };
-    categories: { orderBy: { sortOrder: "asc" } };
-    populations: true;
-    records: {
-      orderBy: [{ year: "asc" }];
-      include: {
-        district: true;
-        category: true;
-      };
-    };
-    comparisonMappings: {
-      include: {
-        canonicalCategory: true;
-        sourceCategories: {
-          orderBy: { sortOrder: "asc" };
-          include: { category: true };
-        };
-      };
-    };
-  };
-}>;
-
-function mapLocationEntityToDataset(location: DbLocationPayload): LocationDataset {
-  const years = [...new Set(location.records.map((record) => record.year))].sort((left, right) => left - right);
-
-  return {
-    slug: location.slug,
-    label: location.label,
-    scope: getLocationScope(location.slug),
-    country: location.country,
-    areaLabelSingular: location.areaLabelSingular,
-    areaLabelPlural: location.areaLabelPlural,
-    chartTitle: buildSimpleChartTitle(location.label),
-    note: location.note,
-    sources: location.sources.map((source) => ({
-      label: source.label,
-      url: source.url ?? undefined,
-    })),
-    years,
-    districts: location.districts.map((district) => ({
-      label: district.label,
-      value: district.slug,
-    })),
-    categories: location.categories.map((category) => ({
-      label: category.label,
-      value: category.slug,
-      shortLabel: category.shortLabel ?? undefined,
-      color: category.color ?? undefined,
-      isDefault: category.isDefault,
-    })),
-    defaultCategorySlugs: location.categories.filter((category) => category.isDefault).map((category) => category.slug),
-    cityPopulationByYear: Object.fromEntries(
-      location.populations.map((population) => [String(population.year), population.population]),
-    ),
-    records: location.records.map((record) => ({
-      year: record.year,
-      districtLabel: record.district.label,
-      districtSlug: record.district.slug,
-      categoryLabel: record.category.label,
-      categorySlug: record.category.slug,
-      count: record.count,
-      ratePer100k: record.ratePer100k,
-    })),
-    comparisonMappings: location.comparisonMappings.map((mapping) => ({
-      canonicalKey: mapping.canonicalCategory.key,
-      sourceCategoryValues: mapping.sourceCategories.map((sourceCategory) => sourceCategory.category.slug),
-      confidence: toComparisonConfidence(mapping.confidence),
-    })),
-  };
-}
-
-function buildValue(record: LocationRecord, metric: Metric) {
-  if (metric === "rate") {
-    return record.ratePer100k ?? 0;
-  }
-
-  return record.count;
-}
-
-const loadLocation = cache(async (slug: string) => {
-  const location = await prisma.location.findUnique({
-    where: { slug },
-    include: {
-      sources: { orderBy: { sortOrder: "asc" } },
-      districts: { orderBy: { sortOrder: "asc" } },
-      categories: { orderBy: { sortOrder: "asc" } },
-      populations: true,
-      records: {
-        orderBy: [{ year: "asc" }],
-        include: {
-          district: true,
-          category: true,
-        },
-      },
-      comparisonMappings: {
-        include: {
-          canonicalCategory: true,
-          sourceCategories: {
-            orderBy: { sortOrder: "asc" },
-            include: { category: true },
-          },
-        },
-      },
-    },
-  });
-
-  return location ? mapLocationEntityToDataset(location) : null;
-});
+// Per-location inputs for comparisons. categoryYearCounts[category][y] sums counts across all
+// districts for years[y] of the location.
+export type LocationComparisonSource = {
+  slug: string;
+  categories: Array<{ value: string; label: string }>;
+  cityPopulationByYear: Record<string, number>;
+  comparisonMappings: ResolvedComparisonMapping[];
+  categoryYearCounts: Record<string, number[]>;
+};
 
 export function buildSeriesKey(districtSlug: string, categorySlug: string) {
   return `${districtSlug}__${categorySlug}`;
 }
 
-export const getLocationSummaries = cache(async (): Promise<LocationOverview[]> => {
-  const locations = await prisma.location.findMany({
-    orderBy: { label: "asc" },
-    include: {
-      sources: { orderBy: { sortOrder: "asc" } },
-      districts: { orderBy: { sortOrder: "asc" } },
-      categories: { orderBy: { sortOrder: "asc" } },
-      records: { select: { year: true, ratePer100k: true } },
-    },
-  });
-
-  return locations.map((location) => {
-    const years = [...new Set(location.records.map((record) => record.year))].sort((left, right) => left - right);
-
-    return {
-      slug: location.slug,
-      label: location.label,
-      scope: getLocationScope(location.slug),
-      country: location.country,
-      chartTitle: buildSimpleChartTitle(location.label),
-      note: location.note,
-      years,
-      areaLabelSingular: location.areaLabelSingular,
-      areaLabelPlural: location.areaLabelPlural,
-      districtCount: location.districts.length,
-      categoryCount: location.categories.length,
-      sources: location.sources.map((source) => ({
-        label: source.label,
-        url: source.url ?? undefined,
-      })),
-      supportsRate: location.records.some((record) => record.ratePer100k !== null),
-    };
-  });
-});
-
-async function getLocationsBySlugs(locationSlugs: string[]) {
-  const uniqueSlugs = [...new Set(locationSlugs)].filter(Boolean);
-  const loaded = await Promise.all(uniqueSlugs.map((slug) => loadLocation(slug)));
-  return loaded.filter((location): location is LocationDataset => Boolean(location));
-}
-
-function buildDefaultDistrictSlugs(location: LocationDataset) {
-  const latestYear = location.years.at(-1);
-  if (!latestYear) {
-    return location.districts.slice(0, 2).map((item) => item.value);
-  }
-
-  const preferredCategorySlugs = getDefaultLocationCategorySlugs(location.categories);
-
-  const districtTotals = new Map<string, number>();
-
-  for (const record of location.records) {
-    if (record.year !== latestYear || !preferredCategorySlugs.includes(record.categorySlug)) {
-      continue;
-    }
-
-    districtTotals.set(record.districtSlug, (districtTotals.get(record.districtSlug) ?? 0) + record.count);
-  }
-
-  const topDistricts = [...districtTotals.entries()]
-    .sort((left, right) => right[1] - left[1])
-    .slice(0, 2)
-    .map(([districtSlug]) => districtSlug);
-
-  return topDistricts.length > 0 ? topDistricts : location.districts.slice(0, 2).map((item) => item.value);
-}
-
-export const getFilterMetadata = cache(async (locationSlug: string): Promise<FilterMetadata | null> => {
-  const location = await loadLocation(locationSlug);
-  if (!location) {
-    return null;
-  }
-  const supportsRate = location.records.some((record) => record.ratePer100k !== null);
-
-  return {
-    slug: location.slug,
-    label: location.label,
-    scope: location.scope,
-    country: location.country,
-    chartTitle: buildSimpleChartTitle(location.label),
-    note: location.note,
-    sources: location.sources,
-    years: location.years,
-    areaLabelSingular: location.areaLabelSingular,
-    areaLabelPlural: location.areaLabelPlural,
-    districtCount: location.districts.length,
-    categoryCount: location.categories.length,
-    supportsRate,
-    districts: location.districts,
-    categories: location.categories,
-    defaultDistrictSlugs: buildDefaultDistrictSlugs(location),
-    defaultCategorySlugs: getDefaultLocationCategorySlugs(location.categories),
-    latestYear: location.years.at(-1) ?? null,
-  };
-});
-
-export async function getChartData(input: {
-  locationSlug: string;
-  districtSlugs?: string[];
-  categorySlugs?: string[];
-  metric?: Metric;
-}): Promise<ChartResponse | null> {
-  const location = await loadLocation(input.locationSlug);
-
-  if (!location) {
-    return null;
-  }
-
-  const supportsRate = location.records.some((record) => record.ratePer100k !== null);
+export function buildChartData(
+  meta: FilterMetadata,
+  source: LocationChartSource,
+  input: { districtSlugs?: string[]; categorySlugs?: string[]; metric?: Metric },
+): ChartResponse {
+  const supportsRate = meta.supportsRate;
   const metric = input.metric === "rate" && supportsRate ? "rate" : "count";
-  const validDistrictSlugs = input.districtSlugs?.filter((slug) => location.districts.some((item) => item.value === slug)) ?? [];
+  const validDistrictSlugs = input.districtSlugs?.filter((slug) => meta.districts.some((item) => item.value === slug)) ?? [];
   const validCategorySlugs =
-    input.categorySlugs?.filter((slug) => location.categories.some((item) => item.value === slug)) ?? [];
-  const defaultDistrictSlugs = buildDefaultDistrictSlugs(location);
-  const districtSlugs = validDistrictSlugs.length ? validDistrictSlugs : defaultDistrictSlugs;
-  const categorySlugs = validCategorySlugs.length
-    ? validCategorySlugs
-    : location.categories.map((category) => category.value);
-  const selectedDistricts = location.districts.filter((district) => districtSlugs.includes(district.value));
-  const filteredRecords = location.records.filter(
-    (record) => districtSlugs.includes(record.districtSlug) && categorySlugs.includes(record.categorySlug),
-  );
+    input.categorySlugs?.filter((slug) => meta.categories.some((item) => item.value === slug)) ?? [];
+  const districtSlugs = validDistrictSlugs.length ? validDistrictSlugs : meta.defaultDistrictSlugs;
+  const categorySlugs = validCategorySlugs.length ? validCategorySlugs : meta.categories.map((category) => category.value);
+  const selectedDistricts = meta.districts.filter((district) => districtSlugs.includes(district.value));
+  const values = metric === "rate" && source.rates ? source.rates : source.counts;
+  const yearCount = source.years.length;
 
   const rowByYear = new Map<number, ChartRow>();
   const districtTotals = new Map<string, number>();
   const yearTotals = new Map<number, number>();
-  const latestYear = location.years.at(-1) ?? new Date().getFullYear();
+  const latestYear = meta.years.at(-1) ?? new Date().getFullYear();
 
-  for (const year of location.years) {
+  for (const year of meta.years) {
     rowByYear.set(year, { year: String(year) });
     yearTotals.set(year, 0);
   }
 
-  for (const record of filteredRecords) {
-    const row = rowByYear.get(record.year);
-    const key = buildSeriesKey(record.districtSlug, record.categorySlug);
-    const value = buildValue(record, metric);
+  for (let yearIndex = 0; yearIndex < yearCount; yearIndex += 1) {
+    const year = source.years[yearIndex];
+    const row = rowByYear.get(year);
 
     if (!row) {
       continue;
     }
 
-    row[key] = value;
-    yearTotals.set(record.year, (yearTotals.get(record.year) ?? 0) + value);
+    source.districts.forEach((districtSlug, districtIndex) => {
+      if (!districtSlugs.includes(districtSlug)) {
+        return;
+      }
 
-    if (record.year === latestYear) {
-      districtTotals.set(record.districtSlug, (districtTotals.get(record.districtSlug) ?? 0) + value);
-    }
+      const districtValues = values[districtIndex];
+
+      source.categories.forEach((categorySlug, categoryIndex) => {
+        if (!categorySlugs.includes(categorySlug)) {
+          return;
+        }
+
+        const value = districtValues[categoryIndex * yearCount + yearIndex];
+
+        if (value === null || value === undefined) {
+          return;
+        }
+
+        row[buildSeriesKey(districtSlug, categorySlug)] = value;
+        yearTotals.set(year, (yearTotals.get(year) ?? 0) + value);
+
+        if (year === latestYear) {
+          districtTotals.set(districtSlug, (districtTotals.get(districtSlug) ?? 0) + value);
+        }
+      });
+    });
   }
 
-  const startYear = location.years.at(0) ?? latestYear;
+  const startYear = meta.years.at(0) ?? latestYear;
   const latestTotal = yearTotals.get(latestYear) ?? 0;
   const startTotal = yearTotals.get(startYear) ?? 0;
   const strongestDistrict =
@@ -445,11 +224,11 @@ export async function getChartData(input: {
 
   return {
     metric,
-    note: location.note,
-    chartRows: location.years.map((year) => rowByYear.get(year) ?? { year: String(year) }),
-    years: location.years,
+    note: meta.note,
+    chartRows: meta.years.map((year) => rowByYear.get(year) ?? { year: String(year) }),
+    years: meta.years,
     districts: selectedDistricts,
-    categories: location.categories,
+    categories: meta.categories,
     summary: {
       latestYear,
       latestTotal,
@@ -461,42 +240,43 @@ export async function getChartData(input: {
   };
 }
 
-export async function getComparisonData(locationSlugs: string[]): Promise<ComparisonData | null> {
-  const locations = await getLocationsBySlugs(locationSlugs);
+export function buildComparisonData(
+  inputs: Array<{ overview: LocationOverview; source: LocationComparisonSource }>,
+): ComparisonData | null {
+  const seen = new Set<string>();
+  const locations = inputs.filter(({ overview }) => {
+    if (seen.has(overview.slug)) {
+      return false;
+    }
+    seen.add(overview.slug);
+    return true;
+  });
 
   if (locations.length < 2 || locations.length > 3) {
     return null;
   }
 
-  const scope = locations[0]?.scope;
-  if (!scope || locations.some((location) => location.scope !== scope)) {
+  const scope = locations[0]?.overview.scope;
+  if (!scope || locations.some(({ overview }) => overview.scope !== scope)) {
     return null;
   }
 
   const resolvedMappingsByLocation = new Map<string, Map<string, ResolvedComparisonMapping>>();
 
-  for (const location of locations) {
-    const resolvedMappings = new Map<string, ResolvedComparisonMapping>();
-
-    for (const mapping of location.comparisonMappings) {
-      resolvedMappings.set(mapping.canonicalKey, {
-        canonicalKey: mapping.canonicalKey,
-        sourceCategoryValues: mapping.sourceCategoryValues,
-        confidence: mapping.confidence,
-      });
-    }
-
-    resolvedMappingsByLocation.set(location.slug, resolvedMappings);
+  for (const { overview, source } of locations) {
+    resolvedMappingsByLocation.set(
+      overview.slug,
+      new Map(source.comparisonMappings.map((mapping) => [mapping.canonicalKey, mapping])),
+    );
   }
 
   const sharedCategories = CANONICAL_COMPARISON_CATEGORIES
     .map<ComparisonCategory | null>((canonicalCategory) => {
-      const mappings = locations
-        .map((location) => resolvedMappingsByLocation.get(location.slug)?.get(canonicalCategory.key) ?? null);
+      const mappings = locations.map(
+        ({ overview }) => resolvedMappingsByLocation.get(overview.slug)?.get(canonicalCategory.key) ?? null,
+      );
 
-      if (
-        mappings.some((mapping) => !mapping || !isComparableMappingConfidence(mapping.confidence))
-      ) {
+      if (mappings.some((mapping) => !mapping || !isComparableMappingConfidence(mapping.confidence))) {
         return null;
       }
 
@@ -519,11 +299,9 @@ export async function getComparisonData(locationSlugs: string[]): Promise<Compar
       return leftOrder - rightOrder;
     });
 
-  const supportsRate = locations.every(
-    (location) => Object.keys(location.cityPopulationByYear ?? {}).length > 0,
-  );
-
-  const years = [...new Set(locations.flatMap((location) => location.years))].sort((leftYear, rightYear) => leftYear - rightYear);
+  const hasPopulation = (source: LocationComparisonSource) => Object.keys(source.cityPopulationByYear ?? {}).length > 0;
+  const supportsRate = locations.every(({ source }) => hasPopulation(source));
+  const years = [...new Set(locations.flatMap(({ overview }) => overview.years))].sort((leftYear, rightYear) => leftYear - rightYear);
   const seriesByCategory: Record<string, ComparisonSeriesRecord[]> = {};
   const methodologyByCategory: ComparisonData["methodologyByCategory"] = {};
 
@@ -531,46 +309,31 @@ export async function getComparisonData(locationSlugs: string[]): Promise<Compar
     const records: ComparisonSeriesRecord[] = [];
     const methodologyLocations: ComparisonData["methodologyByCategory"][string]["locations"] = [];
 
-    for (const location of locations) {
-      const mapping = resolvedMappingsByLocation.get(location.slug)?.get(category.value);
+    for (const { overview, source } of locations) {
+      const mapping = resolvedMappingsByLocation.get(overview.slug)?.get(category.value);
       if (!mapping) {
         continue;
       }
 
-      const totalsByYear = new Map<number, { count: number; ratePer100k: number | null }>();
-
-      for (const year of location.years) {
-        totalsByYear.set(year, { count: 0, ratePer100k: null });
-      }
-
-      for (const record of location.records) {
-        if (!mapping.sourceCategoryValues.includes(record.categorySlug)) {
-          continue;
-        }
-
-        const current = totalsByYear.get(record.year) ?? { count: 0, ratePer100k: null };
-        totalsByYear.set(record.year, {
-          count: current.count + record.count,
-          ratePer100k: current.ratePer100k,
-        });
-      }
-
-      for (const year of location.years) {
-        const totals = totalsByYear.get(year) ?? { count: 0, ratePer100k: null };
-        const population = location.cityPopulationByYear?.[String(year)] ?? null;
+      overview.years.forEach((year, yearIndex) => {
+        const count = mapping.sourceCategoryValues.reduce(
+          (sum, categorySlug) => sum + (source.categoryYearCounts[categorySlug]?.[yearIndex] ?? 0),
+          0,
+        );
+        const population = source.cityPopulationByYear?.[String(year)] ?? null;
         records.push({
           year,
-          locationSlug: location.slug,
-          count: totals.count,
-          ratePer100k: supportsRate && population ? (totals.count / population) * 100_000 : null,
+          locationSlug: overview.slug,
+          count,
+          ratePer100k: supportsRate && population ? (count / population) * 100_000 : null,
         });
-      }
+      });
 
       methodologyLocations.push({
-        locationSlug: location.slug,
-        locationLabel: location.label,
+        locationSlug: overview.slug,
+        locationLabel: overview.label,
         sourceLabels: mapping.sourceCategoryValues
-          .map((categoryValue) => location.categories.find((item) => item.value === categoryValue)?.label ?? null)
+          .map((categoryValue) => source.categories.find((item) => item.value === categoryValue)?.label ?? null)
           .filter((label): label is string => Boolean(label)),
       });
     }
@@ -591,17 +354,17 @@ export async function getComparisonData(locationSlugs: string[]): Promise<Compar
 
   return {
     scope,
-    locations: locations.map((location) => ({
-      slug: location.slug,
-      label: location.label,
-      scope: location.scope,
-      country: location.country,
-      years: location.years,
-      areaLabelSingular: location.areaLabelSingular,
-      areaLabelPlural: location.areaLabelPlural,
-      districtCount: location.districts.length,
-      supportsRate: Object.keys(location.cityPopulationByYear ?? {}).length > 0,
-      sources: location.sources,
+    locations: locations.map(({ overview, source }) => ({
+      slug: overview.slug,
+      label: overview.label,
+      scope: overview.scope,
+      country: overview.country,
+      years: overview.years,
+      areaLabelSingular: overview.areaLabelSingular,
+      areaLabelPlural: overview.areaLabelPlural,
+      districtCount: overview.districtCount,
+      supportsRate: hasPopulation(source),
+      sources: overview.sources,
     })),
     categories: sharedCategories,
     defaultCategorySlug,

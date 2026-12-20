@@ -11,7 +11,8 @@ import { SingleSelectDropdown } from "@/components/dashboard/expandable-dropdown
 import { LocationOverviewCard } from "@/components/overview/location-overview-card";
 import { OverviewLocationList } from "@/components/overview/overview-location-list";
 import { OverviewScopeToggle } from "@/components/overview/overview-scope-toggle";
-import { buildOverviewHref, getScopeLabel, type LocationScope } from "@/lib/location-scope";
+import { withBasePath } from "@/lib/base-path";
+import { buildOverviewHref, getScopeLabel, isLocationScope, type LocationScope } from "@/lib/location-scope";
 import { cn } from "@/lib/utils";
 import { buildCompareSearchParams } from "@/lib/view-state";
 
@@ -29,12 +30,28 @@ export function OverviewPageClient({ initialScope, locations }: OverviewPageClie
   const [isCompareTriggerPending, setIsCompareTriggerPending] = useState(false);
   const [isCompareNavigationPending, startCompareNavigation] = useTransition();
 
+  const [isScopeReadFromUrl, setIsScopeReadFromUrl] = useState(false);
+
   useEffect(() => {
-    const nextHref = buildOverviewHref(selectedScope);
+    const requestedScope = new URLSearchParams(window.location.search).get("scope");
+    if (isLocationScope(requestedScope)) {
+      // The static HTML is rendered for the default scope; the URL is only known after hydration.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setSelectedScope(requestedScope);
+    }
+    setIsScopeReadFromUrl(true);
+  }, []);
+
+  useEffect(() => {
+    if (!isScopeReadFromUrl) {
+      return;
+    }
+
+    const nextHref = withBasePath(buildOverviewHref(selectedScope));
     if (`${window.location.pathname}${window.location.search}` !== nextHref) {
       window.history.replaceState(null, "", nextHref);
     }
-  }, [selectedScope]);
+  }, [isScopeReadFromUrl, selectedScope]);
 
   const scopeLabelPlural = getScopeLabel(selectedScope, { plural: true, capitalized: true });
   const scopedLocations = useMemo(
